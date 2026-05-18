@@ -1,7 +1,7 @@
 Sigminer should be relatively simple to integrate into C or C++ codebases, this page assumes that the projects fall into these categories. Only `cmake` and `make` build tools have been tested during development, Sigminer can be extended to support other build systems if their is a request for it.
 ## Dependencies
 
-Sigminer depends on the LLVM and Clang CMake packages, so the machine building the consumer project must also have those development packages installed and discoverable through CMake.
+Sigminer currently requires the LLVM CMake package and LLVM development libraries. Consumer machines must have LLVM development packages installed and discoverable by CMake. If Sigminer is built with testing enabled, additional network access or cached dependencies may be needed because tests currently use googletest via FetchContent.
 
 Here is a list of all the packages that will be required on a few different systems:
 
@@ -74,6 +74,9 @@ int main()
 For Sigminer to return useful data, the target artifact **should** be built with debug information available. In practice, that means using flags such as `-g` and avoiding workflows that strip DWARF data before Sigminer runs, this is crucial for Sigminer to work correctly.
 
 That's it! You have many helpers under the `src/` directory to manipulate the ELF file whichever way suits your needs and your project best.
+
+For normal integrations, prefer the public APIs under include/sigminer/. The C++ API is exposed through sigminer/sigminer.h, and the stable C ABI is exposed through sigminer/sigminer_c.h. Reaching into src/ should be treated as an internal-extension path, not the default integration surface.
+
 ## C Project Setup
 
 C projects integrate Sigminer in much the same way as C++ projects. The main difference is that C consumers should use the C ABI header and exported C entry points instead of the native C++ API.
@@ -83,19 +86,24 @@ As with C++ projects, the simplest approach is usually to vendor the Sigminer re
 For `Makefile` based projects, the same trend follows except that the Sigminer library is added to the build manually like so (excerpt of `Makefile`):
 
 ```
-CFLAGS += -Iexternal/Sigminer/include
-CXXFLAGS += -Iexternal/Sigminer/include
+CPPFLAGS += -Iexternal/Sigminer/include
 
-SIGMINER_BUILD := external/Sigminer/build
+CXX ?= c++
+SIGMINER_DIR := external/Sigminer
+SIGMINER_BUILD := $(SIGMINER_DIR)/build
 SIGMINER_LIB := $(SIGMINER_BUILD)/libsigminer.a
 
+# Example LLVM link flags for systems where llvm-config is available.
+LLVM_LDFLAGS := $(shell llvm-config --ldflags --system-libs --libs Object DebugInfoDWARF Support)
+
 my_program: main.o $(SIGMINER_LIB)
-	$(CC) -o $@ main.o $(SIGMINER_LIB) -lstdc++
+    $(CXX) -o $@ main.o $(SIGMINER_LIB) $(LLVM_LDFLAGS) -lstdc++
 
 $(SIGMINER_LIB):
-	cmake -S external/Sigminer -B $(SIGMINER_BUILD) -DCMAKE_BUILD_TYPE=Debug
-	cmake --build $(SIGMINER_BUILD)
+    cmake -S $(SIGMINER_DIR) -B $(SIGMINER_BUILD) -DBUILD_TESTING=OFF
+    cmake --build $(SIGMINER_BUILD)
 ```
+_Even when the consumer source file is written in C and uses the C ABI, the Sigminer static library is still implemented in C++. For that reason, the final link step typically still needs C++ and LLVM link flags._
 
 An example usage usage of the C ABI is presented below:
 
@@ -105,20 +113,21 @@ An example usage usage of the C ABI is presented below:
 
 int main(void)
 {
-	struct SIGMINER_Result result =
-			SIGMINER_GetSignatureFromSharedObjectBySymbol(
-					"./libexample.so",
-					"target_function"
-			);
+    Result result =
+        SIGMINER_GetSignatureFromSharedObjectBySymbol(
+                "./libexample.so",
+                "target_function"
+                );
 
-	if (result.retCode != SIGMINER_SUCCESS || result.sig == NULL) {
-		printf("Sigminer failed with code %d\n", result.retCode);
-		return 1;
-	}
+    if (!result.HasSignature) {
+        fprintf(stderr, "Sigminer failed with code %d\n", result.RetCode);
+        SIGMINER_FreeResult(&result);
+        return 1;
+    }
 
-	printf("parameter count: %zu\n", result.sig->paramCount);
-	SIGMINER_FreeResult(&result);
-	return 0;
+    printf("parameter count: %zu\n", result.Sig.ParamCount);
+    SIGMINER_FreeResult(&result);
+    return 0;
 }
 ```
 
