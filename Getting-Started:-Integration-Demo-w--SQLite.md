@@ -1,18 +1,24 @@
-This page is a practical, hands-on implementation of several integration steps outlined in the [starter wiki page](https://github.com/qasimkamran/Sigminer/wiki/Getting-Started:-Integrating-Sigminer). We will clone the SQLite codebase and integrate Sigminer into it. To demonstrate a successful integration, we will add a simple BPF trace-script generator as a tool within SQLite’s codebase.
+# Integrating Sigminer into SQLite: A Practical Walkthrough
 
-To start we have cloned sqlite and also cloned Sigminer internally, the following commands were run in sequence to get set up here:
+This page is a practical, hands-on implementation of several integration steps outlined in the [starter wiki page](https://github.com/qasimkamran/Sigminer/wiki/Getting-Started:-Integrating-Sigminer). We will clone the SQLite codebase and integrate Sigminer into it. To demonstrate a successful integration, we will add a simple BPF trace-script generator as a tool within SQLite's codebase.
+
+## Setting Up the Repositories
+
+To start, we have cloned SQLite and also cloned Sigminer internally. The following commands were run in sequence to get set up here:
 
 ```
 git clone https://github.com/sqlite/sqlite.git
 cd sqlite
-git clone https:/github.com/qasimkamran/Sigminer.git external/Sigminer
+git clone https://github.com/qasimkamran/Sigminer.git external/Sigminer
 ```
 
-Now that we have our files where we want them, let us first create an empty C file in the `tool/` directory where the repository intends for us to put these supplementary utility files. We have created `tool/bt_gen.c` and left it empty.
+Now that we have our files where we want them, let us first create an empty C file in the `tool/` directory, where the repository intends for us to put these supplementary utility files. We have created `tool/bt_gen.c` and left it empty.
 
-Now before we started developing, we need to integrate Sigminer into the build system for this project and also include our file to build. For this project, `main.mk` is the main `Makefile` we should use after running a `./configure` in project root.
+## Build System Integration
 
-I have firstly copied over the same template that the reference wiki provided me to the bottom of this file and then modified it to achieve this:
+Before we started developing, we needed to integrate Sigminer into the build system for this project and also include our file in the build. For this project, `main.mk` is the main `Makefile` we should use after running `./configure` in the project root.
+
+I first copied over the same template that the reference wiki provided me to the bottom of this file and then modified it to achieve this:
 
 ```
 CXX ?= c++
@@ -33,44 +39,32 @@ $(SIGMINER_LIB):
 xbin: bt_gen$(T.exe)
 ```
 
-For the SQLite integration, we did not try to merge Sigminer into SQLite’s normal C build rules or core library. Instead, we added a new standalone
-tool target to `main.mk` and linked that tool against a separately built libsigminer.a.
+For the SQLite integration, we did not try to merge Sigminer into SQLite's normal C build rules or core library. Instead, we added a new standalone tool target to `main.mk` and linked that tool against a separately built `libsigminer.a`.
 
-`CXX ?= c++` was added because SQLite’s build is primarily C-oriented, but Sigminer itself is implemented in C++. Even though `bt_gen` is a C source
-file using the C ABI, the final executable still links against a C++ static library, so using the C++ linker driver is the safest choice.
+`CXX ?= c++` was added because SQLite's build is primarily C-oriented, but Sigminer itself is implemented in C++. Even though `bt_gen` is a C source file using the C ABI, the final executable still links against a C++ static library, so using the C++ linker driver is the safest choice.
 
-`SIGMINER_DIR ?= $(TOP)/external/Sigminer` reflects the layout we used in this codebase. Sigminer was vendored under `external/`, so we point the build
-at that in-tree copy rather than assuming a system install or sibling checkout. `SIGMINER_BUILD ?= $(SIGMINER_DIR)/build` keeps Sigminer’s CMake build
-artifacts contained inside its own subtree.
+`SIGMINER_DIR ?= $(TOP)/external/Sigminer` reflects the layout we used in this codebase. Sigminer was vendored under `external/`, so we point the build at that in-tree copy rather than assuming a system install or sibling checkout. `SIGMINER_BUILD ?= $(SIGMINER_DIR)/build` keeps Sigminer's CMake build artifacts contained inside its own subtree.
 
-`SIGMINER_LIB = $(SIGMINER_BUILD)/libsigminer.a` names the actual static library produced by the Sigminer build. SQLite’s new tool target depends on
-that archive, so `make bt_gen` will first ensure Sigminer has been built.
+`SIGMINER_LIB = $(SIGMINER_BUILD)/libsigminer.a` names the actual static library produced by the Sigminer build. SQLite's new tool target depends on that archive, so `make bt_gen` will first ensure Sigminer has been built.
 
-`SIGMINER_CPPFLAGS = -I$(SIGMINER_DIR)/include` adds Sigminer’s public headers to the compile step. Even though the new tool is written in C, it still
-needs access to `sigminer/sigminer_c.h`, which lives under `include/`.
+`SIGMINER_CPPFLAGS = -I$(SIGMINER_DIR)/include` adds Sigminer's public headers to the compile step. Even though the new tool is written in C, it still needs access to `sigminer/sigminer_c.h`, which lives under `include/`.
 
-`SIGMINER_LDFLAGS = -L/usr/lib/llvm-14/lib -lLLVM-14 -lstdc++` was necessary because linking `libsigminer.a` alone is not enough. Sigminer depends on
-LLVM and is implemented in C++, so the final binary must also link the LLVM library and the C++ runtime. In this SQLite integration we hardcoded the
-LLVM 14 location because that matched the local environment and avoided using GNU-make-specific `$(shell ...)` logic inside `main.mk`.
+`SIGMINER_LDFLAGS = -L/usr/lib/llvm-14/lib -lLLVM-14 -lstdc++` was necessary because linking `libsigminer.a` alone is not enough. Sigminer depends on LLVM and is implemented in C++, so the final binary must also link the LLVM library and the C++ runtime. In this SQLite integration, we hardcoded the LLVM 14 location because that matched the local environment and avoided using GNU-make-specific `$(shell ...)` logic inside `main.mk`.
 
-The `bt_gen$(T.exe)` rule adds the actual SQLite-side executable. We pointed it at `$(TOP)/tool/bt_gen.c`, which is the minimal C wrapper that uses
-Sigminer’s C ABI. The recipe uses `$(CXX)` for the final link, includes SQLite’s existing `$(T.cc.sqlite.extras)` flags so the target fits into the
-surrounding build environment, adds Sigminer’s include path, then links the tool source, `libsigminer.a`, and the required LLVM/C++ link flags.
+The `bt_gen$(T.exe)` rule adds the actual SQLite-side executable. We pointed it at `$(TOP)/tool/bt_gen.c`, which is the minimal C wrapper that uses Sigminer's C ABI. The recipe uses `$(CXX)` for the final link, includes SQLite's existing `$(T.cc.sqlite.extras)` flags so the target fits into the surrounding build environment, adds Sigminer's include path, then links the tool source, `libsigminer.a`, and the required LLVM/C++ link flags.
 
-The `$(SIGMINER_LIB)` rule is what makes the nested Sigminer build happen. We invoke CMake on the vendored `external/Sigminer` tree and build it in
-place. The important customization here is `-DBUILD_TESTING=OFF`. Without that, Sigminer’s default CMake configuration also enables its test setup,
-which pulls additional dependencies through FetchContent. For SQLite, we only needed the library itself, so disabling tests made the integration
-simpler and avoided unrelated build-time fetch behavior.
+The `$(SIGMINER_LIB)` rule is what makes the nested Sigminer build happen. We invoke CMake on the vendored `external/Sigminer` tree and build it in place. The important customization here is `-DBUILD_TESTING=OFF`. Without that, Sigminer's default CMake configuration also enables its test setup, which pulls additional dependencies through FetchContent. For SQLite, we only needed the library itself, so disabling tests made the integration simpler and avoided unrelated build-time fetch behavior.
 
-Finally, `xbin: bt_gen$(T.exe)` hooks the new tool into SQLite’s existing “extra binaries” grouping. That makes `bt_gen` behave like the other
-standalone utilities in this tree rather than existing as an isolated one-off rule.
+Finally, `xbin: bt_gen$(T.exe)` hooks the new tool into SQLite's existing "extra binaries" grouping. That makes `bt_gen` behave like the other standalone utilities in this tree rather than existing as an isolated one-off rule.
 
-In short, the adjustment for SQLite was: vendor Sigminer under `external/`, build it as its own CMake-managed static library, consume only its public
-C ABI from a small C tool under `tool/`, and link that tool explicitly with the C++ and LLVM dependencies Sigminer requires.
+In short, the adjustment for SQLite was: vendor Sigminer under `external/`, build it as its own CMake-managed static library, consume only its public C ABI from a small C tool under `tool/`, and link that tool explicitly with the C++ and LLVM dependencies Sigminer requires.
 
-Now we are nearly there, we simply need to write out `bt_gen.c` with our objectives in mind (to create a bpftrace script generator for user-space functions) and then test it on the `sqlite3` binary.
+## Writing the Tool
+
+With the build system squared away, we now turn our attention to the actual implementation. We simply need to write out `bt_gen.c` with our objectives in mind: to create a bpftrace script generator for user-space functions.
 
 My implementation:
+
 ```
 #include <stdio.h>
 
@@ -142,7 +136,9 @@ int main(int argc, char **argv)
 }
 ```
 
-This script of ours will take an executable as input along with the function symbol that we wish to mine from it to then generate a `uprobe` bpftrace script. The script will then be written to standard out with `puts`.
+This script takes an executable and a function symbol as input, then generates a `uprobe` bpftrace script. The script is then written to standard output with `puts`.
+
+## Building the Project
 
 Let's build and test now!
 
@@ -153,6 +149,8 @@ make tidy
 make sqlite3  # The executable we will pass to our tool
 make bt_gen
 ```
+
+## Generating the Script
 
 bpftrace script gen:
 ```
@@ -175,15 +173,17 @@ uretprobe:./sqlite3:sqlite3_open
 }
 ```
 
-So now that we have our script, assuring us that Sigminer has functioned correctly to give us what looks like the correct output, we will not get ahead of ourselves now and put this to the test.
+So now that we have our script, assuring us that Sigminer has functioned correctly to give us what looks like the correct output, we will not get ahead of ourselves and put this to the test immediately.
 
-Executing the script works and probes seem to be attached:
+## Testing and Troubleshooting
+
+Executing the script works, and probes seem to be attached:
 ```
 $ sudo bpftrace script.bt
 Attaching 2 probes...
 ```
 
-Now since bpftrace is monitoring packets in and out to the kernel for this user-space function symbol, we can try opening a `.db` file using `sqlite3` to see the function be hit and a couple of entry and exit probes be printed as a result.
+Now, since bpftrace is monitoring packets in and out to the kernel for this user-space function symbol, we can try opening a `.db` file using `sqlite3` to see the function be hit and a couple of entry and exit probes be printed as a result.
 
 ```
 $ ./sqlite3 test/fuzzdata1.db
@@ -192,9 +192,9 @@ Enter ".help" for usage hints.
 SQLite-3.54 fuzzdata1.db->
 ```
 
-And bpftrace gives us nothing...we are very nervouse but have not lost hope yet, Sigminer is fairly robust and the bpftrace script does not seem problematic in any way...maybe we have the incorrect assumption on `sqlite3_open`, perhaps this function does not run in this scenario, in fact, this codebase seems to have `sqlite3_open_v2`, I don't know this repository enough to ascertain which symbol is being called on `.db` file inspection, I don't have to guess either. We can just re-generate our script with this new function and give it another go.
+And bpftrace gives us nothing... we are very nervous but have not lost hope yet. Sigminer is fairly robust, and the bpftrace script does not seem problematic in any way. Maybe we have the incorrect assumption about `sqlite3_open`; perhaps this function does not run in this scenario. In fact, this codebase seems to have `sqlite3_open_v2`. I don't know this repository well enough to ascertain which symbol is being called when opening a `.db` file, and I don't have to guess either. We can just re-generate our script with this new function and give it another go.
 
-Terminal 1:
+**Terminal 1:**
 ```
 ./bt_gen ./sqlite3 sqlite3_open_v2 > script.bt
 
@@ -202,7 +202,7 @@ $ sudo bpftrace script.bt
 Attaching 2 probes...
 ```
 
-Terminal 2:
+**Terminal 2:**
 ```
 $ ./sqlite3 test/fuzzdata1.db
 SQLite version 3.54.0 2026-05-18 14:28:53
@@ -210,7 +210,7 @@ Enter ".help" for usage hints.
 SQLite-3.54 fuzzdata1.db->
 ```
 
-Terminal 1:
+**Terminal 1:**
 ```
 ./sqlite3:sqlite3_open_v2 [entry]
     args: (char) 0xffffc69e15a7 (<unnamed@0x4226>) 0xffffc69deca8 (int) 1 (char) (nil)
@@ -226,4 +226,8 @@ Terminal 1:
     retval: (int) 0
 ```
 
-Aha! Our assumption was correct and very inexpensive to test in our little scenario here.
+Aha! Our assumption was correct, and it turned out to be very inexpensive to test in our little scenario here.
+
+## Conclusion
+
+In the end, we managed to vendor Sigminer into the SQLite tree, wire it into the existing build system through a standalone tool target, and produce a working bpftrace script generator without disturbing SQLite's core C library. The integration pattern we used—keeping Sigminer's CMake build separate, consuming only its C ABI, and linking the final tool against LLVM and the C++ runtime—kept the changes surgical and easy to reason about. The brief confusion over `sqlite3_open` versus `sqlite3_open_v2` was a good reminder that even when the tooling is solid, the target binary still holds the final truth. Being able to iterate quickly with `bt_gen` made the correction painless, and we walked away with a clean, reproducible workflow for mining function signatures and turning them into live probes.
