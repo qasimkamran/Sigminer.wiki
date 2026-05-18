@@ -156,7 +156,7 @@ make bt_gen
 
 bpftrace script gen:
 ```
-./bt_gen ./sqlite3 sqlite3_open > script.bt # Which should run whenever we open a db file through sqlite3
+./bt_gen ./sqlite3 sqlite3_open > script.bt  # sqlite3_open should run whenever we open a db file through sqlite3
 ```
 
 Output `script.bt`:
@@ -191,3 +191,39 @@ SQLite version 3.54.0 2026-05-18 14:28:53
 Enter ".help" for usage hints.
 SQLite-3.54 fuzzdata1.db->
 ```
+
+And bpftrace gives us nothing...we are very nervouse but have not lost hope yet, Sigminer is fairly robust and the bpftrace script does not seem problematic in any way...maybe we have the incorrect assumption on `sqlite3_open`, perhaps this function does not run in this scenario, in fact, this codebase seems to have `sqlite3_open_v2`, I don't know this repository enough to ascertain which symbol is being called on `.db` file inspection, I don't have to guess either. We can just re-generate our script with this new function and give it another go.
+
+Terminal 1:
+```
+./bt_gen ./sqlite3 sqlite3_open_v2 > script.bt
+
+$ sudo bpftrace script.bt
+Attaching 2 probes...
+```
+
+Terminal 2:
+```
+$ ./sqlite3 test/fuzzdata1.db
+SQLite version 3.54.0 2026-05-18 14:28:53
+Enter ".help" for usage hints.
+SQLite-3.54 fuzzdata1.db->
+```
+
+Terminal 1:
+```
+./sqlite3:sqlite3_open_v2 [entry]
+    args: (char) 0xffffc69e15a7 (<unnamed@0x4226>) 0xffffc69deca8 (int) 1 (char) (nil)
+./sqlite3:sqlite3_open_v2 [return]
+    retval: (int) 0
+./sqlite3:sqlite3_open_v2 [entry]
+    args: (char) 0xffffc69e15a7 (<unnamed@0x4226>) 0xffffc69dec58 (int) 0 (char) (nil)
+./sqlite3:sqlite3_open_v2 [return]
+    retval: (int) 21
+./sqlite3:sqlite3_open_v2 [entry]
+    args: (char) 0xffffc69e15a7 (<unnamed@0x4226>) 0xffffc69dee98 (int) 6 (char) (nil)
+./sqlite3:sqlite3_open_v2 [return]
+    retval: (int) 0
+```
+
+Aha! Our assumption was correct and very inexpensive to test in our little scenario here.
