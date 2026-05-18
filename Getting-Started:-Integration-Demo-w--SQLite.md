@@ -1,5 +1,3 @@
-# Integrating Sigminer into SQLite: A Practical Walkthrough
-
 This page is a practical, hands-on implementation of several integration steps outlined in the [[Getting Started: Integrating Sigminer]] wiki page. We will clone the SQLite codebase and integrate Sigminer into it. To demonstrate a successful integration, we will add a simple BPF trace-script generator as a tool within SQLite's codebase.
 
 ## Setting Up the Repositories
