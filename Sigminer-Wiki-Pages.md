@@ -1,4 +1,4 @@
 Welcome to the Sigminer wiki!
 
-### Tutorials:
+### Tutorials
 - [[Getting Started: Integrating Sigminer]]
